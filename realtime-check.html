@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>실시간 연결 점검 · 초록숲 동물원</title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="data:," />
+  <style>
+    :root { --green: #2E7D4F; --green-dark: #1F5E3B; --green-bg: #EEF6F0; --ink: #1C2421; --muted: #66726D; --line: #D3DAD6; --red: #D93025; --orange: #F08A24; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #F7F8F5; color: var(--ink); font: 16px/1.6 "Pretendard", -apple-system, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+    main { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; }
+    h1 { font-size: 24px; margin: 0 0 4px; color: var(--green-dark); }
+    .sub { color: var(--muted); margin: 0 0 24px; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+    .card h2 { font-size: 16px; margin: 0 0 12px; }
+    .row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid #EEF1EF; }
+    .row:first-of-type { border-top: 0; }
+    .row .k { width: 150px; color: var(--muted); font-size: 14px; flex: none; }
+    .row .v { flex: 1; font-weight: 600; word-break: break-all; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #B9C0BC; flex: none; }
+    .dot.ok { background: #2FB463; } .dot.bad { background: var(--red); } .dot.wait { background: var(--orange); }
+    button { font: inherit; font-weight: 700; border: 0; border-radius: 999px; padding: 10px 20px; background: var(--orange); color: #fff; cursor: pointer; }
+    button:disabled { background: #C9CFCB; cursor: not-allowed; }
+    .hint { background: var(--green-bg); border-left: 4px solid var(--green); border-radius: 6px; padding: 12px 14px; margin: 12px 0 0; font-size: 14px; }
+    .hint.bad { background: #FDECEA; border-color: var(--red); }
+    .hint b { display: block; margin-bottom: 2px; }
+    ul.people { list-style: none; margin: 0; padding: 0; }
+    ul.people li { padding: 6px 0; display: flex; gap: 8px; align-items: center; }
+    .chip { background: var(--green); color: #fff; border-radius: 999px; padding: 0 10px; font-size: 13px; font-weight: 700; }
+    #log { font: 13px/1.6 ui-monospace, Consolas, monospace; background: #101713; color: #CFE8D8; border-radius: 10px; padding: 12px; height: 200px; overflow: auto; white-space: pre-wrap; }
+    a { color: var(--green); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>실시간 연결 점검</h1>
+    <p class="sub">Supabase 설정이 맞는지 확인하는 페이지예요. 수업 전에 <b>창을 2개 이상</b> 열어서 서로 연결되는지 확인해 보세요.</p>
+
+    <section class="card">
+      <h2>① 설정 확인 (public/config.js)</h2>
+      <div class="row"><span class="dot" id="d-url"></span><span class="k">SUPABASE_URL</span><span class="v" id="v-url">-</span></div>
+      <div class="row"><span class="dot" id="d-key"></span><span class="k">SUPABASE_KEY</span><span class="v" id="v-key">-</span></div>
+      <div id="cfg-hint"></div>
+    </section>
+
+    <section class="card">
+      <h2>② 연결 상태</h2>
+      <div class="row"><span class="dot" id="d-conn"></span><span class="k">실시간 연결</span><span class="v" id="v-conn">아직 시작 안 함</span></div>
+      <div class="row"><span class="k">내 창 번호</span><span class="v" id="v-me">-</span></div>
+      <div class="row"><span class="k">지금 접속 중인 창</span><span class="v" id="v-count">-</span></div>
+      <ul class="people" id="people"></ul>
+      <div id="conn-hint"></div>
+    </section>
+
+    <section class="card">
+      <h2>③ 메시지 주고받기</h2>
+      <p style="margin:0 0 12px;color:var(--muted);font-size:14px">다른 창에서 이 버튼을 누르면, 이 창에 아래 로그가 올라와야 해요.</p>
+      <button id="ping" disabled>다른 창에 신호 보내기</button>
+      <div id="log" style="margin-top:12px" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <script src="config.js"></script>
+  <script src="vendor/supabase-js.umd.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    const CFG = window.CTB_CONFIG || {};
+    const $ = (id) => document.getElementById(id);
+    const logEl = $('log');
+    const log = (t) => { logEl.textContent += new Date().toLocaleTimeString('ko-KR') + '  ' + t + '\n'; logEl.scrollTop = logEl.scrollHeight; };
+    const setDot = (id, cls) => { $(id).className = 'dot ' + cls; };
+    const hint = (id, title, text, bad) => {
+      const box = document.createElement('div');
+      box.className = 'hint' + (bad ? ' bad' : '');
+      const b = document.createElement('b'); b.textContent = title;
+      box.append(b, document.createTextNode(text));
+      $(id).replaceChildren(box);
+    };
+
+    /* ---- ① config ---- */
+    const url = String(CFG.SUPABASE_URL || '').trim();
+    const key = String(CFG.SUPABASE_KEY || '').trim();
+    const urlOk = /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(url);
+    let keyKind = '';
+    if (key.startsWith('sb_publishable_')) keyKind = 'publishable';
+    else if (key.startsWith('sb_secret_')) keyKind = 'secret';
+    else if (key.startsWith('eyJ')) {
+      try { keyKind = JSON.parse(atob(key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role === 'service_role' ? 'secret' : 'anon'; }
+      catch (_) { keyKind = 'unknown'; }
+    } else if (key) keyKind = 'unknown';
+
+    $('v-url').textContent = url || '(비어 있음)';
+    setDot('d-url', urlOk ? 'ok' : 'bad');
+    $('v-key').textContent = key ? (key.slice(0, 18) + '…  (' + ({ publishable: '공개용 publishable 키', anon: '공개용 anon 키(옛 방식)', secret: '비밀 키!', unknown: '알 수 없는 형식' }[keyKind]) + ')') : '(비어 있음)';
+    setDot('d-key', keyKind === 'publishable' || keyKind === 'anon' ? 'ok' : 'bad');
+
+    if (!url || !key) {
+      hint('cfg-hint', '아직 설정이 비어 있어요.', ' public/config.js 의 SUPABASE_URL 과 SUPABASE_KEY 를 채워 주세요. (SUPABASE_SETUP.md 의 3~4단계)', true);
+    } else if (keyKind === 'secret') {
+      hint('cfg-hint', '비밀 키를 넣으셨어요!', ' 이 키는 브라우저에 공개되면 안 돼요. Supabase 대시보드에서 publishable(공개용) 키를 복사해서 바꾸고, 이미 어디에 올렸다면 그 비밀 키는 재발급해 주세요.', true);
+    } else if (!urlOk) {
+      hint('cfg-hint', '주소 모양이 달라요.', ' https://프로젝트코드.supabase.co 형태여야 해요. (끝에 /rest/v1 같은 것은 빼 주세요)', true);
+    } else if (keyKind === 'unknown') {
+      hint('cfg-hint', '키 모양이 낯설어요.', ' publishable 키는 sb_publishable_ 로, 옛 anon 키는 eyJ 로 시작해요. 복사할 때 앞뒤가 잘리지 않았는지 확인해 주세요.', true);
+    } else {
+      hint('cfg-hint', '설정 모양이 맞아요.', ' 이제 아래에서 실제로 연결되는지 확인해요.');
+    }
+    if (!url || !key || keyKind === 'secret' || !urlOk || keyKind === 'unknown' || !window.supabase) {
+      if (!window.supabase) log('supabase 라이브러리(vendor/supabase-js.umd.js)를 불러오지 못했어요.');
+      return;
+    }
+
+    /* ---- ② connect ---- */
+    const myId = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+    $('v-me').textContent = myId.slice(0, 8);
+    setDot('d-conn', 'wait'); $('v-conn').textContent = '연결하는 중…';
+    log('연결을 시작해요…');
+
+    const client = window.supabase.createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+    const channel = client.channel('ctb-check', { config: { broadcast: { self: false }, presence: { key: myId } } });
+    let subscribed = false;
+    const t0 = Date.now();
+
+    function renderPeople() {
+      const state = channel.presenceState();
+      const keys = Object.keys(state);
+      $('v-count').textContent = keys.length + '개';
+      $('people').replaceChildren(...keys.map((k) => {
+        const li = document.createElement('li');
+        const chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = k === myId ? '이 창' : '다른 창';
+        const t = document.createElement('span'); t.textContent = k.slice(0, 8);
+        li.append(chip, t); return li;
+      }));
+      if (subscribed && keys.length >= 2) hint('conn-hint', '두 창이 서로 보여요!', ' 이제 ③에서 신호를 보내 보세요.');
+      else if (subscribed) hint('conn-hint', '연결은 됐어요.', ' 이 페이지를 다른 창(또는 다른 기기)에서 하나 더 열면 "접속 중인 창"이 2개가 돼요.');
+    }
+
+    channel
+      .on('presence', { event: 'sync' }, renderPeople)
+      .on('broadcast', { event: 'ping' }, ({ payload }) => {
+        const ms = Math.max(0, Date.now() - Number(payload && payload.at));
+        log('신호 도착! 보낸 창 ' + String(payload && payload.id || '?').slice(0, 8) + ' (약 ' + ms + 'ms)');
+      })
+      .subscribe((status, err) => {
+        log('상태: ' + status + (err ? ' / ' + (err.message || err) : ''));
+        if (status === 'SUBSCRIBED') {
+          subscribed = true;
+          setDot('d-conn', 'ok'); $('v-conn').textContent = '연결됨 (' + (Date.now() - t0) + 'ms)';
+          $('ping').disabled = false;
+          channel.track({ nickname: 'check', color: '#2E7D4F', joinedAt: Date.now() });
+          renderPeople();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+          subscribed = false; $('ping').disabled = true;
+          setDot('d-conn', 'bad'); $('v-conn').textContent = status;
+          const msg = {
+            CHANNEL_ERROR: ' 키나 주소가 틀렸거나, 프로젝트가 일시 중지됐을 수 있어요. 대시보드에서 프로젝트 상태(Paused)와 키를 확인해 주세요. 그래도 안 되면 Realtime 설정에서 공개 접근(public access)이 꺼져 있는지 확인해 주세요.',
+            TIMED_OUT: ' 시간 안에 연결되지 않았어요. 학교/집 네트워크가 supabase.co 의 웹소켓(wss)을 막고 있을 수 있어요. 다른 네트워크(휴대폰 핫스팟)로 시도해 보세요.',
+            CLOSED: ' 연결이 닫혔어요. 잠시 뒤 자동으로 다시 시도해요.',
+          }[status];
+          hint('conn-hint', '연결이 안 돼요: ' + status, msg, true);
+        }
+      });
+
+    $('ping').addEventListener('click', () => {
+      channel.send({ type: 'broadcast', event: 'ping', payload: { id: myId, at: Date.now() } });
+      log('신호를 보냈어요.');
+    });
+    window.addEventListener('pagehide', () => { try { channel.untrack(); client.removeChannel(channel); } catch (_) {} });
+  })();
+  </script>
+</body>
+</html>

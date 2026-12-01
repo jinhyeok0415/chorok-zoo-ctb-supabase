@@ -1,0 +1,18 @@
+{
+  "name": "chorok-zoo-ctb-supabase",
+  "version": "2.0.0",
+  "description": "CTB(Catch The Bug) 활동용 - 초록숲 동물원 입장권 예매 웹사이트 (Supabase 실시간 버전)",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "deploy": "node scripts/deploy.js",
+    "sync-pdf": "node -e \"require('fs').copyFileSync('초록숲동물원_개발명세서_요약본.pdf','public/초록숲동물원_개발명세서_요약본.pdf');console.log('PDF를 public/ 으로 복사했어요')\""
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
